@@ -28,6 +28,8 @@
     let syncState = "local";
     let courseFilter = "all";
     let query = "";
+    let view = "resources";
+    const app = schedule.closest("main");
     const records = () => reduce([...cache.rows, ...cache.pending]);
     const persist = () => localStorage.setItem(KEY, JSON.stringify(cache));
     const label = (course) => courses[course]?.name || "收件箱";
@@ -59,7 +61,7 @@
     function courseOptions(select, all = false) {
       select.replaceChildren(
         ...(all ? [option("all", "全部科目")] : []),
-        option("", "收件箱"),
+        ...(!all ? [option("", "收件箱")] : []),
         ...Object.entries(courses).map(([id, course]) =>
           option(id, `${course.fullCode} · ${course.name}`)),
       );
@@ -80,7 +82,18 @@
     toolbar.setAttribute("aria-label", "学习记录");
     const live = el("span");
     live.setAttribute("role", "status");
-    const library = dialog("学习资料");
+    const library = el("section");
+    library.className = "learning-library";
+    library.append(el("h1", "学习资料"));
+    const tabs = el("nav");
+    tabs.className = "learning-tabs";
+    tabs.setAttribute("aria-label", "学习资料分类");
+    const tabButtons = new Map();
+    for (const [id, title] of [["resources", "资料"], ["notes", "课堂重点"], ["inbox", "收件箱"]]) {
+      const tab = button(title, () => { view = id; render(); });
+      tabButtons.set(id, tab);
+      tabs.append(tab);
+    }
     const filters = el("div");
     filters.className = "learning-filters";
     const subject = el("select");
@@ -95,13 +108,28 @@
     filters.append(subject, search,
       button("＋ 记重点", () => edit("note", courseFilter === "all" ? "" : courseFilter)),
       button("＋ 加资料", () => edit("resource", courses[courseFilter] ? courseFilter : Object.keys(courses)[0])));
-    library.append(filters, list);
+    library.append(tabs, filters, list);
+    const timetableLink = el("a", "时间表");
+    timetableLink.href = "#timetable";
+    const libraryLink = el("a", "学习资料");
+    libraryLink.href = "#learning";
     toolbar.append(
+      timetableLink, libraryLink,
       button("＋ 快速记", () => edit("note", "")),
-      button("科目与收件箱", () => { library.showModal(); render(); }),
+      button("Google 同步", () => document.getElementById("syncButton").click()),
       live,
     );
-    (schedule.closest(".schedule-wrap") || schedule).before(toolbar);
+    app.prepend(toolbar);
+    app.append(library);
+    function showPage() {
+      const isLearning = location.hash === "#learning";
+      app.dataset.page = isLearning ? "learning" : "timetable";
+      library.hidden = !isLearning;
+      timetableLink.setAttribute("aria-current", isLearning ? "false" : "page");
+      libraryLink.setAttribute("aria-current", isLearning ? "page" : "false");
+      render();
+    }
+    window.addEventListener("hashchange", showPage);
     subject.onchange = () => { courseFilter = subject.value; render(); };
     search.oninput = () => { query = search.value.trim().toLowerCase(); render(); };
 
@@ -113,34 +141,50 @@
     }
     function render() {
       live.textContent = statusText();
-      if (!library.open) return;
+      if (library.hidden) return;
+      for (const [id, tab] of tabButtons) tab.setAttribute("aria-pressed", String(view === id));
+      subject.disabled = view === "inbox";
       const all = records();
       const byId = new Map(all.map((record) => [record.id, record]));
       const matches = all.filter((record) => {
-        if (courseFilter !== "all" && record.course !== courseFilter) return false;
+        if (view === "inbox") {
+          if (record.kind !== "note" || record.course) return false;
+        } else {
+          const kind = view === "resources" ? "resource" : "note";
+          if (record.kind !== kind || !record.course) return false;
+          if (courseFilter !== "all" && record.course !== courseFilter) return false;
+        }
         return [record.text, record.title, record.week, record.reference,
           record.course, label(record.course), byId.get(record.resourceId)?.title]
           .some((value) => String(value || "").toLowerCase().includes(query));
       });
       list.replaceChildren();
-      for (const [kind, title] of [["note", "课堂重点"], ["resource", "Slides 与 Tutorials"]]) {
+      if (!matches.length) list.append(el("p", query ? "没有符合搜索的记录。" : "这里还没有记录。"));
+      const groups = new Map();
+      for (const record of matches) {
+        const key = view === "resources" ? `${label(record.course)} · ${record.week || "未标周次"}` : label(record.course);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(record);
+      }
+      for (const [title, items] of [...groups].sort(([a], [b]) => a.localeCompare(b, "zh", { numeric: true }))) {
         list.append(el("h3", title));
-        const items = matches.filter((record) => record.kind === kind).reverse();
-        if (!items.length) list.append(el("p", query ? "没有符合搜索的记录。" : "这里还没有记录。"));
-        for (const record of items) {
+        for (const record of items.reverse()) {
           const item = el("article");
-          item.append(el("strong", record.text || record.title),
-            el("p", [label(record.course), record.date, record.type, record.week, record.reference].filter(Boolean).join(" · ")));
-          const resource = kind === "resource" ? record : byId.get(record.resourceId);
+          const details = el("div");
+          details.append(el("strong", record.text || record.title),
+            el("p", [record.date, record.type, record.reference].filter(Boolean).join(" · ")));
+          item.append(details);
+          const resource = record.kind === "resource" ? record : byId.get(record.resourceId);
           const href = safeLink(resource?.url);
           if (href) {
-            const link = el("a", resource.title);
+            const link = el("a", record.kind === "resource" ? "打开" : resource.title);
+            link.setAttribute("aria-label", `打开 ${resource.title}`);
             link.href = href;
             link.target = "_blank";
             link.rel = "noopener noreferrer";
             item.append(link);
           }
-          item.append(button("编辑", () => edit(kind, record.course, record.date, record)));
+          item.append(button("编辑", () => edit(record.kind, record.course, record.date, record)));
           list.append(item);
         }
       }
@@ -223,6 +267,13 @@
           return;
         }
         node.close();
+        if (!library.hidden) {
+          view = !note ? "resources" : record.course ? "notes" : "inbox";
+          if (record.course && courseFilter !== "all") {
+            courseFilter = record.course;
+            subject.value = courseFilter;
+          }
+        }
         render();
         requestSync();
       };
@@ -232,7 +283,7 @@
       primary.focus();
     }
 
-    live.textContent = statusText();
+    showPage();
     return {
       attachToClass(detail, course, date) {
         detail.querySelector(".learning-class-action")?.remove();

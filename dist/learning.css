@@ -40,3 +40,35 @@
 .learning-list article p { margin: .25rem 0; color: var(--muted, #536277); }
 .learning-list article a { margin-inline-end: .6rem; overflow-wrap: anywhere; }
 .learning-class-action { margin: .75rem; }
+.app[data-page="learning"] > :is(.top,.controls,.mobile-viewbar,.schedule-wrap) { display: none; }
+.learning-toolbar a { padding: .55rem .8rem; color: var(--navy); text-decoration: none; }
+.learning-toolbar a[aria-current="page"], .learning-tabs [aria-pressed="true"] {
+  background: #e5edff;
+  color: #173874;
+  border-radius: .45rem;
+}
+.learning-library {
+  max-width: 59rem;
+  margin: 1rem auto;
+  padding: clamp(.9rem, 3vw, 2rem);
+  background: #fff;
+  border: 1px solid #dbe2ec;
+  border-radius: .85rem;
+}
+.learning-library h1 { margin: 0 0 .65rem; }
+.learning-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .8rem; }
+.learning-filters input, .learning-filters select { padding: .55rem; min-height: 2.75rem; max-width: 100%; }
+.learning-filters input { flex: 1 1 12rem; }
+.learning-list h3 { border-bottom: 2px solid #263b59; padding-bottom: .45rem; }
+.learning-list article {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .55rem;
+  border: 1px solid #dbe2ec;
+  border-radius: .65rem;
+  margin-bottom: .5rem;
+  padding: .45rem .75rem;
+}
+.learning-list article > div { flex: 1 1 12rem; min-width: 0; }
+.learning-list article a { padding-block: .65rem; }
