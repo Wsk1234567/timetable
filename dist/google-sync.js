@@ -89,7 +89,7 @@
       );
   }
 
-  function create({ getActivities, setActivities, onStatus }) {
+  function create({ getActivities, setActivities, onStatus, syncLearning }) {
     const config = window.TIMETABLE_CONFIG || {};
     const meta = loadMeta();
     let token = "";
@@ -356,6 +356,7 @@
         await appendPending();
         rows = await readRows();
         setActivities(reduceRows(rows));
+        await syncLearning?.({ api, sheetId: meta.sheetId });
         meta.lastSyncAt = new Date().toISOString();
         saveMeta();
         report("synced");
