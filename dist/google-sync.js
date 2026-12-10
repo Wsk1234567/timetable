@@ -105,6 +105,7 @@
       onStatus?.({
         state,
         message,
+        connected: Boolean(token),
         pending: meta.pending.length,
         sheetId: meta.sheetId,
         lastSyncAt: meta.lastSyncAt,

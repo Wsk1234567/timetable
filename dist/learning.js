@@ -31,6 +31,8 @@
       if (Array.isArray(saved?.rows) && Array.isArray(saved?.pending)) cache = saved;
     } catch { /* Start with an empty cache. */ }
     let syncState = "local";
+    let googleStatus = {};
+    let updateUploadStatus;
     let courseFilter = "all";
     let query = "";
     let view = "resources";
@@ -160,25 +162,38 @@
           if (courseFilter !== "all" && record.course !== courseFilter) return false;
         }
         return [record.text, record.title, record.week, record.reference,
-          record.course, label(record.course), byId.get(record.resourceId)?.title]
+          record.course, label(record.course), record.chapter, record.content,
+          record.type, byId.get(record.resourceId)?.title]
           .some((value) => String(value || "").toLowerCase().includes(query));
       });
       list.replaceChildren();
       if (!matches.length) list.append(el("p", query ? "没有符合搜索的记录。" : "这里还没有记录。"));
       const groups = new Map();
       for (const record of matches) {
-        const key = view === "resources" ? `${label(record.course)} · ${record.week || "未标周次"}` : label(record.course);
+        const key = view === "resources" ? `${label(record.course)} · ${record.chapter || record.week || "未分章节"}` : label(record.course);
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(record);
       }
-      for (const [title, items] of [...groups].sort(([a], [b]) => a.localeCompare(b, "zh", { numeric: true }))) {
+      const order = (value) => value == null || value === "" ? Infinity : Number(value);
+      const chapterOrder = (items) => Math.min(...items.map((item) => order(item.chapterOrder)));
+      const byTitle = (a, b) => a.localeCompare(b, "zh", { numeric: true });
+      for (const [title, items] of [...groups].sort(([a, left], [b, right]) =>
+        byTitle(label(left[0].course), label(right[0].course)) ||
+        chapterOrder(left) - chapterOrder(right) || byTitle(a, b))) {
         list.append(el("h3", title));
-        for (const record of items.reverse()) {
+        for (const record of items.reverse().sort((a, b) => order(a.fileOrder) - order(b.fileOrder))) {
           const item = el("article");
           const details = el("div");
           details.append(el("strong", record.text || record.title),
             el("p", [record.date, record.type, record.fileType, record.reference].filter(Boolean).join(" · ")));
           item.append(details);
+          if (record.content) {
+            const content = el("details");
+            const text = el("p", record.content);
+            text.style.whiteSpace = "pre-wrap";
+            content.append(el("summary", "阅读笔记"), text);
+            details.append(content);
+          }
           const resource = record.kind === "resource" ? record : byId.get(record.resourceId);
           const href = safeLink(resource?.url);
           if (href) {
@@ -243,8 +258,19 @@
         more.open = Boolean(existing.reference || existing.resourceId || existing.week);
       } else {
         const type = field("type", "类别", "select");
-        type.append(option("Slides", "Slides"), option("Tutorial", "Tutorial"), option("其他", "其他"));
+        type.append(...["Slides", "Tutorial", "课前 AI 笔记", "课后笔记", "其他"].map((name) => option(name, name)));
         type.value = existing.type || "Slides";
+        const chapter = field("chapter", "Chapter（章节标题）");
+        chapter.placeholder = "例如：Chapter 2 — Network Security";
+        chapter.value = existing.chapter || "";
+        for (const [name, title] of [["chapterOrder", "章节顺序"], ["fileOrder", "章节内资料顺序"]]) {
+          const input = field(name, title);
+          input.type = "number";
+          input.min = "0";
+          input.step = "1";
+          input.value = existing[name] ?? "";
+        }
+        field("content", "笔记内容（可直接粘贴）", "textarea").value = existing.content || "";
         const url = field("url", "资料链接");
         url.type = "url";
         url.value = existing.url || "";
@@ -261,7 +287,23 @@
         };
         fileLabel.append(fileInput);
         form.append(fileLabel);
-        form.append(button("连接 Google Drive", () => document.getElementById("syncButton").click()));
+        const connection = el("p");
+        connection.setAttribute("role", "status");
+        const connect = button("连接 Google Drive", () => document.getElementById("syncButton").click());
+        updateUploadStatus = () => {
+          const state = googleStatus.state;
+          const busy = state === "connecting" || state === "syncing";
+          connection.textContent = googleStatus.message || ({
+            connecting: "请在弹出的 Google 窗口选择账号并授权。",
+            syncing: "已授权，正在同步学习资料…",
+            synced: "Google Drive 已连接。选好文件后点「保存」。",
+          })[state] || (googleStatus.connected ? "Google Drive 已连接。" : "上传文件前，请连接 Google Drive。");
+          connect.disabled = busy;
+          connect.hidden = Boolean(googleStatus.connected) && state !== "error";
+          connect.textContent = state === "error" && googleStatus.connected ? "重试同步" : "连接 Google Drive";
+        };
+        form.append(connection, connect);
+        updateUploadStatus();
         field("week", "周次").value = existing.week || "";
       }
       const save = el("button", "保存");
@@ -274,8 +316,9 @@
         if (save.disabled) return;
         if (!primary.value.trim()) { primary.focus(); return; }
         const file = fileInput?.files[0];
-        if (!note && !file && !safeLink(fields.url.value)) {
-          fields.url.setCustomValidity("请输入 http 或 https 链接。");
+        if (!note && ((!file && fields.url.value.trim() && !safeLink(fields.url.value)) ||
+            (!file && !fields.url.value.trim() && !fields.content.value.trim()))) {
+          fields.url.setCustomValidity("请上传文件、填写有效链接，或粘贴笔记内容。");
           fields.url.reportValidity();
           return;
         }
@@ -331,7 +374,10 @@
       };
       node.append(form);
       node.addEventListener("cancel", (event) => { if (save.disabled) event.preventDefault(); });
-      node.addEventListener("close", () => node.remove(), { once: true });
+      node.addEventListener("close", () => {
+        if (!note) updateUploadStatus = null;
+        node.remove();
+      }, { once: true });
       node.showModal();
       primary.focus();
     }
@@ -348,7 +394,9 @@
         detail.append(action);
       },
       status(status) {
+        googleStatus = status;
         syncState = status.state;
+        updateUploadStatus?.();
         live.textContent = statusText();
         if (status.state === "synced" && cache.pending.length) queueMicrotask(requestSync);
       },
