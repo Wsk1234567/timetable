@@ -3,6 +3,11 @@
   const KEY = "my-timetable-learning-v1";
   const TAB = "Learning Log";
   const RANGE = encodeURIComponent("'Learning Log'!A:B");
+  const fileTypes = {
+    pdf: "application/pdf",
+    ppt: "application/vnd.ms-powerpoint",
+    pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  };
 
   function reduce(rows) {
     const revisions = new Set();
@@ -19,7 +24,7 @@
     return [...records.values()];
   }
 
-  function mount({ courses, schedule, today, requestSync }) {
+  function mount({ courses, schedule, today, requestSync, uploadFile }) {
     let cache = { rows: [], pending: [] };
     try {
       const saved = JSON.parse(localStorage.getItem(KEY));
@@ -172,7 +177,7 @@
           const item = el("article");
           const details = el("div");
           details.append(el("strong", record.text || record.title),
-            el("p", [record.date, record.type, record.reference].filter(Boolean).join(" · ")));
+            el("p", [record.date, record.type, record.fileType, record.reference].filter(Boolean).join(" · ")));
           item.append(details);
           const resource = record.kind === "resource" ? record : byId.get(record.resourceId);
           const href = safeLink(resource?.url);
@@ -195,6 +200,8 @@
       const node = dialog(existing.id ? "编辑学习记录" : note ? "记课堂重点" : "添加科目资料");
       const form = el("form");
       const fields = {};
+      let fileInput;
+      let uploaded;
       function field(name, title, tag = "input", required = false) {
         const wrapper = el("label", title);
         const input = el(tag);
@@ -238,10 +245,23 @@
         const type = field("type", "类别", "select");
         type.append(option("Slides", "Slides"), option("Tutorial", "Tutorial"), option("其他", "其他"));
         type.value = existing.type || "Slides";
-        const url = field("url", "资料链接", "input", true);
+        const url = field("url", "资料链接");
         url.type = "url";
         url.value = existing.url || "";
         url.oninput = () => url.setCustomValidity("");
+        const fileLabel = el("label", "或选择文件上传（PDF、PPT、PPTX）");
+        fileInput = el("input");
+        fileInput.type = "file";
+        fileInput.accept = ".pdf,.ppt,.pptx";
+        fileInput.onchange = () => {
+          uploaded = null;
+          url.setCustomValidity("");
+          const file = fileInput.files[0];
+          if (file && !primary.value.trim()) primary.value = file.name.replace(/\.[^.]+$/, "");
+        };
+        fileLabel.append(fileInput);
+        form.append(fileLabel);
+        form.append(button("连接 Google Drive", () => document.getElementById("syncButton").click()));
         field("week", "周次").value = existing.week || "";
       }
       const save = el("button", "保存");
@@ -249,16 +269,48 @@
       const error = el("p");
       error.setAttribute("role", "alert");
       form.append(save, error);
-      form.onsubmit = (event) => {
+      form.onsubmit = async (event) => {
         event.preventDefault();
+        if (save.disabled) return;
         if (!primary.value.trim()) { primary.focus(); return; }
-        if (!note && !safeLink(fields.url.value)) {
+        const file = fileInput?.files[0];
+        if (!note && !file && !safeLink(fields.url.value)) {
           fields.url.setCustomValidity("请输入 http 或 https 链接。");
           fields.url.reportValidity();
           return;
         }
         const record = { id: existing.id || crypto.randomUUID(), kind };
         for (const [name, input] of Object.entries(fields)) record[name] = input.value.trim();
+        if (!note && existing.fileType && existing.url === record.url) record.fileType = existing.fileType;
+        if (file) {
+          const extension = file.name.split(".").pop().toLowerCase();
+          if (!Object.hasOwn(fileTypes, extension) || !file.size) {
+            error.textContent = "请选择非空的 PDF、PPT 或 PPTX 文件。";
+            return;
+          }
+          save.disabled = true;
+          fileInput.disabled = true;
+          const closeButton = node.querySelector("header button");
+          closeButton.disabled = true;
+          save.textContent = "正在上传…";
+          error.textContent = "";
+          try {
+            uploaded ||= await uploadFile(file, fileTypes[extension]);
+            if (!uploaded.id) throw new Error("Google Drive 尚未确认上传。");
+            record.url = safeLink(uploaded.webViewLink) || `https://drive.google.com/file/d/${encodeURIComponent(uploaded.id)}/view`;
+            record.fileType = extension.toUpperCase();
+          } catch (failure) {
+            error.textContent = failure.message === "AUTH_REQUIRED"
+              ? "请先连接 Google，再重新上传。"
+              : "上传失败，请检查网络或 Google Drive 权限后重试。";
+            return;
+          } finally {
+            save.disabled = false;
+            fileInput.disabled = false;
+            closeButton.disabled = false;
+            save.textContent = "保存";
+          }
+        }
         const row = [crypto.randomUUID(), JSON.stringify(record)];
         cache.pending.push(row);
         try { persist(); } catch {
@@ -278,6 +330,7 @@
         requestSync();
       };
       node.append(form);
+      node.addEventListener("cancel", (event) => { if (save.disabled) event.preventDefault(); });
       node.addEventListener("close", () => node.remove(), { once: true });
       node.showModal();
       primary.focus();

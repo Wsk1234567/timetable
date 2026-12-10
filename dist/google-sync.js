@@ -111,7 +111,7 @@
       });
     }
 
-    async function api(url, options = {}) {
+    async function api(url, options = {}, rawResponse = false) {
       if (!token) throw new Error("AUTH_REQUIRED");
       const response = await fetch(url, {
         ...options,
@@ -135,7 +135,36 @@
         error.status = response.status;
         throw error;
       }
-      return response.status === 204 ? null : response.json();
+      return rawResponse ? response : response.status === 204 ? null : response.json();
+    }
+
+    async function uploadLearningFile(file, mimeType) {
+      const endpoint = "https://www.googleapis.com/upload/drive/v3/files";
+      const metadata = JSON.stringify({ name: file.name, mimeType });
+      if (file.size > 5 * 1024 * 1024) {
+        const response = await api(`${endpoint}?uploadType=resumable&fields=id,webViewLink`, {
+          method: "POST",
+          headers: { "X-Upload-Content-Type": mimeType, "X-Upload-Content-Length": String(file.size) },
+          body: metadata,
+        }, true);
+        const session = response.headers.get("Location");
+        if (!session || new URL(session).origin !== new URL(endpoint).origin) {
+          throw new Error("Google Drive 无法建立上传连接，请重试。");
+        }
+        return api(session, { method: "PUT", headers: { "Content-Type": mimeType }, body: file });
+      }
+      const boundary = `learning_${crypto.randomUUID()}`;
+      const body = new Blob([
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`,
+        `--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
+        file,
+        `\r\n--${boundary}--\r\n`,
+      ]);
+      return api(`${endpoint}?uploadType=multipart&fields=id,webViewLink`, {
+        method: "POST",
+        headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+        body,
+      });
     }
 
     async function validateSheet(sheetId) {
@@ -461,6 +490,7 @@
       enqueue,
       disconnect,
       openSheet,
+      uploadLearningFile,
       isConnected: () => Boolean(token),
     };
   }

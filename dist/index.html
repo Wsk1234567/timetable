@@ -1074,8 +1074,8 @@
     </dialog>
     <script src="config.js"></script>
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="google-sync.js?v=learning-1"></script>
-    <script src="learning.js?v=2"></script>
+    <script src="google-sync.js?v=learning-upload-1"></script>
+    <script src="learning.js?v=3"></script>
     <script>
       const DAYS = [
         "Monday",
@@ -1682,6 +1682,7 @@
         schedule: $("#schedule"),
         today: () => dateKey(new Date()),
         requestSync: () => cloudSync?.sync(),
+        uploadFile: (file, mimeType) => cloudSync.uploadLearningFile(file, mimeType),
       });
       cloudSync = GoogleTimetableSync.create({
         getActivities: () => activities,
