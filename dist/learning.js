@@ -9,6 +9,28 @@
     pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   };
 
+  function downloadTarget(resource) {
+    if (!resource) return "";
+    try {
+      if (resource.downloadUrl) {
+        const direct = new URL(resource.downloadUrl);
+        if (direct.protocol === "https:" &&
+            ["drive.google.com", "drive.usercontent.google.com"].includes(direct.hostname)) return direct.href;
+      }
+      const source = new URL(resource.url);
+      if (source.origin !== "https://drive.google.com") return "";
+      const id = source.pathname.match(/^\/file\/d\/([\w-]+)(?:\/|$)/)?.[1] ||
+        (["/open", "/uc"].includes(source.pathname) ? source.searchParams.get("id") : "");
+      if (!id || !/^[\w-]+$/.test(id)) return "";
+      const target = new URL("https://drive.google.com/uc");
+      target.searchParams.set("export", "download");
+      target.searchParams.set("id", id);
+      const key = source.searchParams.get("resourcekey");
+      if (key) target.searchParams.set("resourcekey", key);
+      return target.href;
+    } catch { return ""; }
+  }
+
   function reduce(rows) {
     const revisions = new Set();
     const records = new Map();
@@ -196,13 +218,36 @@
           }
           const resource = record.kind === "resource" ? record : byId.get(record.resourceId);
           const href = safeLink(resource?.url);
-          if (href) {
-            const link = el("a", record.kind === "resource" ? "打开" : resource.title);
-            link.setAttribute("aria-label", `打开 ${resource.title}`);
-            link.href = href;
+          const target = downloadTarget(resource);
+          if (record.kind === "resource") {
+            const format = resource.fileType || (resource.content ? "TXT" : "LINK");
+            const icon = el("span", format);
+            icon.className = "learning-format";
+            icon.dataset.format = format;
+            item.prepend(icon);
+          }
+          if (target || href) {
+            const link = el("a", target ? "↓ 下载" : "来源 ↗");
+            link.className = target ? "learning-download" : "learning-source";
+            link.setAttribute("aria-label", `${target ? "下载" : "访问来源"} ${resource.title}`);
+            link.href = target || href;
             link.target = "_blank";
             link.rel = "noopener noreferrer";
             item.append(link);
+          }
+          if (resource?.content && !target) {
+            const download = button("↓ 下载文字", () => {
+              const url = URL.createObjectURL(new Blob([resource.content], { type: "text/plain;charset=utf-8" }));
+              const link = el("a");
+              link.href = url;
+              link.download = `${resource.title.replace(/[\\/:*?"<>|]/g, "-")}.txt`;
+              document.body.append(link);
+              link.click();
+              link.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            });
+            download.classList.add("learning-download");
+            item.append(download);
           }
           item.append(button("编辑", () => edit(record.kind, record.course, record.date, record)));
           list.append(item);
@@ -324,7 +369,10 @@
         }
         const record = { id: existing.id || crypto.randomUUID(), kind };
         for (const [name, input] of Object.entries(fields)) record[name] = input.value.trim();
-        if (!note && existing.fileType && existing.url === record.url) record.fileType = existing.fileType;
+        if (!note && existing.url === record.url) {
+          record.fileType = existing.fileType;
+          record.downloadUrl = existing.downloadUrl;
+        }
         if (file) {
           const extension = file.name.split(".").pop().toLowerCase();
           if (!Object.hasOwn(fileTypes, extension) || !file.size) {
@@ -342,6 +390,7 @@
             if (!uploaded.id) throw new Error("Google Drive 尚未确认上传。");
             record.url = safeLink(uploaded.webViewLink) || `https://drive.google.com/file/d/${encodeURIComponent(uploaded.id)}/view`;
             record.fileType = extension.toUpperCase();
+            record.downloadUrl = safeLink(uploaded.webContentLink);
           } catch (failure) {
             error.textContent = failure.message === "AUTH_REQUIRED"
               ? "请先连接 Google，再重新上传。"
@@ -437,5 +486,5 @@
       },
     };
   }
-  window.GoogleLearning = { mount, reduce };
+  window.GoogleLearning = { mount, reduce, downloadTarget };
 })();

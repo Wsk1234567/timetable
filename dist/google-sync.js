@@ -143,7 +143,7 @@
       const endpoint = "https://www.googleapis.com/upload/drive/v3/files";
       const metadata = JSON.stringify({ name: file.name, mimeType });
       if (file.size > 5 * 1024 * 1024) {
-        const response = await api(`${endpoint}?uploadType=resumable&fields=id,webViewLink`, {
+        const response = await api(`${endpoint}?uploadType=resumable&fields=id,webViewLink,webContentLink`, {
           method: "POST",
           headers: { "X-Upload-Content-Type": mimeType, "X-Upload-Content-Length": String(file.size) },
           body: metadata,
@@ -161,7 +161,7 @@
         file,
         `\r\n--${boundary}--\r\n`,
       ]);
-      return api(`${endpoint}?uploadType=multipart&fields=id,webViewLink`, {
+      return api(`${endpoint}?uploadType=multipart&fields=id,webViewLink,webContentLink`, {
         method: "POST",
         headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
         body,
